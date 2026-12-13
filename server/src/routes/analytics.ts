@@ -360,15 +360,14 @@ router.get('/supervisor', authenticate, async (req: AuthRequest, res) => {
 router.get('/supervisor/residents', authenticate, authorize('SUPERVISOR', 'MASTER', 'MANAGEMENT'), async (req: AuthRequest, res) => {
   try {
     const { year } = req.query;
+    const allYears = year === 'all';
 
     // Aggregate each card in one query and reuse the verified logs for progress.
     const residentsResult = await query(
-      `SELECT u.id, u.name, u.profile_picture, u.is_chief_resident, ry.year,
-              procedures.*, presentations.*,
-              (SELECT ${surgeryCountSql('sl')} FROM surgical_logs sl
-               WHERE sl.supervisor_id = u.id AND sl.status != 'PENDING') AS rated_logs
+      `SELECT u.id, u.name, CASE WHEN NOT $2 THEN u.profile_picture END AS profile_picture, u.is_chief_resident, ry.year,
+              procedures.*, presentations.*, reviews.*
        FROM users u
-       JOIN resident_years ry ON ry.resident_id = u.id AND ry.year = $1
+       JOIN resident_years ry ON ry.resident_id = u.id AND (ry.year = $1 OR ($2 AND ry.year BETWEEN 1 AND 4))
        CROSS JOIN LATERAL (
          SELECT COUNT(*) FILTER (WHERE sl.status = 'RATED' OR sl.detachment_verified) AS total_procedures,
                 COUNT(*) FILTER (WHERE sl.status = 'PENDING' AND sl.detachment_verified IS NOT TRUE) AS pending_procedures,
@@ -382,10 +381,15 @@ router.get('/supervisor/residents', authenticate, authorize('SUPERVISOR', 'MASTE
                 AVG(p.rating) AS avg_presentation_rating
          FROM presentations p WHERE p.resident_id = u.id AND p.year_id = ry.id
        ) presentations
+       CROSS JOIN LATERAL (
+         SELECT ${surgeryCountSql('sl')} FILTER (WHERE sl.status != 'PENDING') AS rated_logs,
+                COUNT(*) FILTER (WHERE sl.status = 'PENDING') AS pending_reviews
+         FROM surgical_logs sl WHERE sl.supervisor_id = u.id
+       ) reviews
        WHERE u.role = 'RESIDENT'
          AND NOT EXISTS (SELECT 1 FROM resident_years newer WHERE newer.resident_id = u.id AND newer.year > ry.year)
        ORDER BY u.name`,
-      [year]
+      [allYears ? null : year, allYears]
     );
 
     const residents = residentsResult.rows.map(row => {
@@ -401,14 +405,37 @@ router.get('/supervisor/residents', authenticate, authorize('SUPERVISOR', 'MASTE
         avgProcedureRating: Number(row.avg_procedure_rating),
         avgPresentationRating: Number(row.avg_presentation_rating),
         ratedLogs: Number(row.rated_logs),
+        pendingReviews: Number(row.pending_reviews),
         yearProgress: { year, overallProgress, totalRequired, totalAchieved }
       };
     });
 
     res.json(residents);
   } catch (error) {
-    console.error('Operation failed: analytics.ts:402');
+    console.error('Failed to load resident year cards');
     res.status(500).json({ error: 'Failed to fetch residents' });
+  }
+});
+
+// Profile photos can be large and are loaded separately from the cohort summaries.
+router.get('/supervisor/residents/photos', authenticate, authorize('SUPERVISOR', 'MASTER', 'MANAGEMENT'), async (req: AuthRequest, res) => {
+  const year = req.query.year;
+  if (typeof year !== 'string' || !/^[1-4]$/.test(year)) {
+    return res.status(400).json({ error: 'Select a resident year from 1 to 4' });
+  }
+
+  try {
+    const { rows } = await query(
+      `SELECT u.id, u.profile_picture AS "profilePicture"
+       FROM users u
+       JOIN resident_years ry ON ry.resident_id = u.id AND ry.year = $1
+       WHERE u.role = 'RESIDENT' AND u.profile_picture IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM resident_years newer WHERE newer.resident_id = u.id AND newer.year > ry.year)`,
+      [year]
+    );
+    res.json(rows);
+  } catch {
+    res.status(500).json({ error: 'Failed to fetch resident photos' });
   }
 });
 

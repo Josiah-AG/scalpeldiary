@@ -25,6 +25,7 @@ export default function Dashboard() {
   const [yearProgress, setYearProgress] = useState<any>(null);
   const [showProgressModal, setShowProgressModal] = useState(false);
   const [ratedLogsCount, setRatedLogsCount] = useState<number>(0);
+  const [pendingReviewCount, setPendingReviewCount] = useState<number>();
   const [todayOverview, setTodayOverview] = useState<any>(null);
   const [showRotationModal, setShowRotationModal] = useState(false);
   const [showDutyModal, setShowDutyModal] = useState(false);
@@ -211,6 +212,15 @@ export default function Dashboard() {
       console.error('Failed to fetch rated logs count');
     }
   };
+
+  useEffect(() => {
+    if (isReadOnlyMode || currentYearNum < 2) return;
+    const controller = new AbortController();
+    api.get('/logs/to-rate/count', { signal: controller.signal }).then(({ data }) => {
+      if (!controller.signal.aborted) setPendingReviewCount(data.count);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [isReadOnlyMode, currentYearNum]);
 
   const fetchTodayOverview = async () => {
     try {
@@ -819,6 +829,9 @@ export default function Dashboard() {
               <div>
                 <p className="text-indigo-100 text-xs md:text-sm font-medium">Surgeries Reviewed</p>
                 <p className="text-3xl md:text-4xl font-bold mt-1 md:mt-2">{ratedLogsCount}</p>
+                {!isReadOnlyMode && pendingReviewCount !== undefined && (
+                  <p className="text-indigo-100 text-xs mt-1">{pendingReviewCount} awaiting rating</p>
+                )}
                 <p className="text-indigo-100 text-xs mt-1">As Supervisor</p>
               </div>
               <Award size={32} className="text-indigo-200 md:w-10 md:h-10" />

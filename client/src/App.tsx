@@ -1,3 +1,4 @@
+import { preloadResidentYearCards } from './api/useResidentYearCards';
 import { AppErrorBoundary, NetworkStatus } from './components/AppStatus';
 import { useEffect, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
@@ -47,6 +48,12 @@ const ActivityMonitor = lazy(() => import('./pages/master/ActivityMonitor'));
 
 function App() {
   const { user, setAuth, token } = useAuthStore();
+
+  const role = user?.role;
+  useEffect(() => {
+    const canBrowse = role === 'MASTER' || role === 'MANAGEMENT' || role === 'SUPERVISOR';
+    preloadResidentYearCards(canBrowse ? token : null)?.catch(() => {});
+  }, [role, token]);
 
   // Register service worker for PWA
   useEffect(() => {

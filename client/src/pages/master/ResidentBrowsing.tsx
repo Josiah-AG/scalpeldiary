@@ -162,6 +162,7 @@ export default function ResidentBrowsing() {
                             <span className="text-xs text-gray-600 font-medium">Surgeries Reviewed</span>
                           </div>
                           <p className="text-2xl font-bold text-indigo-600">{resident.ratedLogs || 0}</p>
+                          <p className="text-xs font-medium text-gray-600">{resident.pendingReviews} awaiting rating</p>
                           <p className="text-xs text-gray-500 mt-1">As Supervisor</p>
                         </div>
                       )}

@@ -314,6 +314,14 @@ export default function SupervisorDashboard() {
                       </div>
                     </div>
 
+                    {selectedYear >= 2 && (
+                      <div className="mb-3 rounded-lg bg-indigo-50 p-3">
+                        <p className="text-xs font-medium text-gray-600">Surgeries Reviewed as Supervisor</p>
+                        <p className="text-2xl font-bold text-indigo-600">{resident.ratedLogs}</p>
+                        <p className="text-xs font-medium text-gray-600">{resident.pendingReviews} awaiting rating</p>
+                      </div>
+                    )}
+
                     {/* Year Progress Bar */}
                     {resident.yearProgress && (
                       <div className="bg-gradient-to-r from-purple-50 to-purple-100 p-3 rounded-lg">

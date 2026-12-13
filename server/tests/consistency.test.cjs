@@ -107,6 +107,25 @@ test('resident year cards include pending counts and matching verified progress'
   }
 });
 
+test('all cohorts preload without photo payloads and retain photo access by year', async () => {
+  const photo = 'data:image/png;base64,c3ludGhldGlj';
+  const previous = (await db.query('SELECT profile_picture FROM users WHERE id = $1', [ids.other])).rows[0];
+  await db.query('UPDATE users SET profile_picture = $2 WHERE id = $1', [ids.other, photo]);
+  try {
+    const preload = await request('GET', '/analytics/supervisor/residents?year=all', undefined, 'master');
+    assert.equal(preload.status, 200);
+    assert.ok(preload.data.some(card => card.id === ids.resident && card.yearProgress.year === 2));
+    assert.ok(preload.data.some(card => card.id === ids.other && card.yearProgress.year === 1));
+    assert.ok(preload.data.every(card => card.profilePicture === null));
+    const photos = await request('GET', '/analytics/supervisor/residents/photos?year=1', undefined, 'master');
+    assert.equal(photos.status, 200);
+    assert.equal(photos.data.find(row => row.id === ids.other).profilePicture, photo);
+    assert.equal((await request('GET', '/analytics/supervisor/residents/photos?year=1')).status, 403);
+  } finally {
+    await db.query('UPDATE users SET profile_picture = $2 WHERE id = $1', [ids.other, previous.profile_picture]);
+  }
+});
+
 test('only the assigned senior can edit a review within 24 hours of the original rating', async () => {
   const seniorYear = randomUUID();
   await db.query(
@@ -124,10 +143,21 @@ test('only the assigned senior can edit a review within 24 hours of the original
   const logId = result.rows[0].id;
   const endpoint = `/logs/${logId}/rate`;
   const edit = { rating: 0, comment: 'Updated feedback', editRating: true };
+  async function seniorCard() {
+    const response = await request('GET', '/analytics/supervisor/residents?year=all', undefined, 'master');
+    assert.equal(response.status, 200);
+    return response.data.find(row => row.id === ids.resident);
+  }
   try {
+    const before = await seniorCard();
+    assert.ok(before.pendingReviews > 0);
+    assert.equal(before.pendingReviews, (await request('GET', '/logs/to-rate/count')).data.count);
     assert.equal((await request('POST', endpoint, edit)).status, 409);
     const rated = await request('POST', endpoint, { rating: 80, comment: 'Initial feedback' });
     assert.equal(rated.status, 200);
+    const after = await seniorCard();
+    assert.equal(after.pendingReviews, before.pendingReviews - 1);
+    assert.equal(after.ratedLogs, before.ratedLogs + 1);
 
     const reviews = await request('GET', '/logs/rated');
     const deadline = reviews.data.find(row => row.id === logId).rating_edit_deadline;
