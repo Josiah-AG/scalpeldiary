@@ -12,7 +12,7 @@ interface Notification {
   created_at: string;
   read: boolean;
   log_id?: string;
-  notification_type?: 'procedure' | 'presentation' | 'rated';
+  notification_type?: 'procedure' | 'presentation' | 'rated' | 'log_dismissed';
 }
 
 interface NotificationBellProps {
@@ -100,7 +100,9 @@ export default function NotificationBell({ show, onClose, onCountChange }: Notif
 
     // For actionable notifications
     onClose();
-    if (notification.notification_type === 'procedure') {
+    if (notification.notification_type === 'log_dismissed') {
+      navigate(notification.log_id ? `/all-procedures?procedureId=${encodeURIComponent(notification.log_id)}` : '/all-procedures');
+    } else if (notification.notification_type === 'procedure') {
       if (user?.role === 'RESIDENT') {
         navigate('/logs-to-rate');
       } else {
@@ -220,7 +222,7 @@ export default function NotificationBell({ show, onClose, onCountChange }: Notif
                 {notifications.map((notification) => {
                   const colorScheme = getNotificationColor(notification.notification_type);
                   const Icon = colorScheme.icon;
-                  const isActionable = (notification.notification_type === 'procedure' || notification.notification_type === 'presentation') && !notification.message?.includes('cancelled');
+                  const isActionable = (notification.notification_type === 'procedure' || notification.notification_type === 'presentation' || notification.notification_type === 'log_dismissed') && !notification.message?.includes('cancelled');
                   const isRated = notification.notification_type === 'rated';
                   const isClickable = isActionable || isRated;
 
@@ -252,6 +254,7 @@ export default function NotificationBell({ show, onClose, onCountChange }: Notif
                                 className={`${colorScheme.buttonBg} text-white px-2 py-1 rounded text-xs font-semibold transition-colors`}
                               >
                                 {notification.notification_type === 'procedure' ? 'Rate Procedure'
+                                  : notification.notification_type === 'log_dismissed' ? 'Open Procedure'
                                   : notification.message?.includes('assigned to present') ? 'View Assignment'
                                   : notification.message?.includes('ready for rating') ? 'Rate Presentation'
                                   : 'View'}

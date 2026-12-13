@@ -1,3 +1,4 @@
+import { procedureReviewQueueChanged } from './DismissProcedureAssignment';
 import { ReactNode, useEffect, useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
@@ -59,6 +60,16 @@ export default function Layout({ children, title }: LayoutProps) {
       fetchLogsToRateCount();
     }
   }, [user, currentYear]);
+
+  useEffect(() => {
+    const refreshReviewQueue = () => {
+      if (user?.role === 'RESIDENT') fetchLogsToRateCount();
+      if (user?.role === 'SUPERVISOR') fetchUnrespondedCount();
+      fetchUnreadNotificationsCount();
+    };
+    window.addEventListener(procedureReviewQueueChanged, refreshReviewQueue);
+    return () => window.removeEventListener(procedureReviewQueueChanged, refreshReviewQueue);
+  }, [user?.role]);
 
   const fetchUserProfile = async () => {
     try {

@@ -1,3 +1,4 @@
+import DismissProcedureAssignment from '../../components/DismissProcedureAssignment';
 import SurgeryGroups from '../../components/SurgeryGroups';
 import { groupSurgeries } from '../../utils/surgeryGroups';
 import { useEffect, useState } from 'react';
@@ -150,7 +151,12 @@ export default function UnrespondedLogs() {
         </nav>
       </div>
 
-      {activeTab === 'procedures' && <SurgeryGroups logs={logs} onSelect={setSelectedLog} action="Rate" />}
+      {activeTab === 'procedures' && <SurgeryGroups logs={logs} onSelect={setSelectedLog} action="Rate"
+            renderExtraAction={log => (
+              <DismissProcedureAssignment logId={log.id} onDismissed={id => {
+                setLogs(previous => previous.filter(entry => entry.id !== id));
+              }} />
+            )} />}
 
       {/* Presentations Tab */}
       {activeTab === 'presentations' && (

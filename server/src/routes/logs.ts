@@ -204,6 +204,40 @@ router.get('/to-rate/count', authenticate, async (req: AuthRequest, res) => {
   }
 });
 
+async function closeProcedureAssignmentNotification(reviewerId: string, logId: string) {
+  await query(
+    "UPDATE notifications SET read = TRUE WHERE user_id = $1 AND log_id = $2 AND notification_type = 'procedure' AND read = FALSE",
+    [reviewerId, logId]
+  );
+}
+
+router.post('/:logId/dismiss-assignment', authenticate, authorize('RESIDENT', 'SUPERVISOR'), transactional(async (req: AuthRequest, res) => {
+  const { logId } = req.params;
+  const reviewerId = req.user!.id;
+  const { rows: [dismissed] } = await query(
+    `UPDATE surgical_logs
+     SET supervisor_id = NULL, updated_at = NOW()
+     WHERE id = $1 AND supervisor_id = $2 AND resident_id <> $2 AND status = 'PENDING'
+     RETURNING resident_id`,
+    [logId, reviewerId]
+  );
+
+  if (!dismissed) {
+    return res.status(409).json({ error: 'This procedure is no longer pending in your review queue.' });
+  }
+
+  const reviewer = await getUserName(req.user!);
+  await sendNotification(
+    dismissed.resident_id,
+    `${reviewer} dismissed your procedure assignment. Open All Procedures to review the log and select the correct reviewer.`,
+    logId,
+    'log_dismissed',
+    `/all-procedures?procedureId=${encodeURIComponent(logId)}`
+  );
+  await closeProcedureAssignmentNotification(reviewerId, logId);
+  res.json({ dismissed: true });
+}));
+
 // Rate log
 router.post('/:logId/rate', authenticate, transactional(async (req: AuthRequest, res) => {
   try {
@@ -496,7 +530,7 @@ router.put('/:logId', authenticate, supervisorAssignment, transactional(async (r
     if (patientName != null && (typeof patientName !== 'string' || patientName.trim().length > 200)) return res.status(400).json({ error: 'Patient name must be at most 200 characters' });
 
     const checkResult = await query(
-      'SELECT rating, status, resident_id, year_id FROM surgical_logs WHERE id = $1 FOR UPDATE',
+      'SELECT status, resident_id, year_id, supervisor_id FROM surgical_logs WHERE id = $1 FOR UPDATE',
       [logId]
     );
 
@@ -524,6 +558,15 @@ router.put('/:logId', authenticate, supervisorAssignment, transactional(async (r
       [date, mrn, age, sex, diagnosis, procedure, procedureType, procedureCategory,
        placeOfPractice, surgeryRole, supervisorId, remark || null, logId, patientName !== undefined, patientName?.trim() || null]
     );
+
+    const previousReviewer = checkResult.rows[0].supervisor_id;
+    const newReviewer = result.rows[0].supervisor_id;
+    if (previousReviewer !== newReviewer) {
+      if (previousReviewer) await closeProcedureAssignmentNotification(previousReviewer, logId);
+      if (newReviewer) {
+        await sendNotification(newReviewer, `New surgical log assigned to you by ${await getUserName(req.user!)}`, logId, 'procedure');
+      }
+    }
 
     res.json(result.rows[0]);
   } catch (error) {

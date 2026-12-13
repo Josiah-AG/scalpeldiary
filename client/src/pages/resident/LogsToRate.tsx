@@ -1,3 +1,4 @@
+import DismissProcedureAssignment from '../../components/DismissProcedureAssignment';
 import SurgeryGroups from '../../components/SurgeryGroups';
 import { useEffect, useState } from 'react';
 import Layout from '../../components/Layout';
@@ -133,7 +134,12 @@ export default function LogsToRate() {
         <div className="bg-gradient-to-r from-blue-600 to-blue-700 px-6 py-4">
           <h3 className="text-xl font-bold text-white">Procedures Awaiting Your Rating</h3>
         </div>
-        <div className="p-4"><SurgeryGroups logs={logs} onSelect={handleSelectLog} canSelect={canRateProcedure} action="Rate" /></div>
+        <div className="p-4"><SurgeryGroups logs={logs} onSelect={handleSelectLog} canSelect={canRateProcedure} action="Rate"
+            renderExtraAction={log => (
+              <DismissProcedureAssignment logId={log.id} onDismissed={id => {
+                setLogs(previous => previous.filter(entry => entry.id !== id));
+              }} />
+            )} /></div>
       </div>
 
       {selectedLog && (

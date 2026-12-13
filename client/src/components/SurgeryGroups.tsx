@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { groupSurgeries, surgeryGroupRepresentative, SurgeryIdentity } from '../utils/surgeryGroups';
 import { getSupervisorRatingBadge } from '../utils/ratingUtils';
@@ -9,8 +9,8 @@ type Entry = SurgeryIdentity & {
   rating?: number | string | null; status?: string;
 };
 
-export default function SurgeryGroups<T extends Entry>({ logs, onSelect, canSelect, action = 'View' }: {
-  logs: T[]; onSelect: (log: T) => void; canSelect?: (log: T) => boolean; action?: string;
+export default function SurgeryGroups<T extends Entry>({ logs, onSelect, canSelect, action = 'View', renderExtraAction }: {
+  logs: T[]; onSelect: (log: T) => void; canSelect?: (log: T) => boolean; action?: string; renderExtraAction?: (log: T) => ReactNode;
 }) {
   const groups = groupSurgeries(logs);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
@@ -53,7 +53,7 @@ export default function SurgeryGroups<T extends Entry>({ logs, onSelect, canSele
                   <td className="px-4 py-3">{log.procedure_type?.replace(/_/g, ' ') || '—'}</td>
                   <td className="px-4 py-3">{log.surgery_role?.replace(/_/g, ' ') || '—'}</td>
                   <td className="px-4 py-3"><span className={`text-xs px-2 py-1 rounded whitespace-nowrap ${badge.className}`}>{badge.text}</span></td>
-                  <td className="px-4 py-3"><button type="button" disabled={!allowed} onClick={() => onSelect(log)} className="px-3 py-2 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 disabled:cursor-not-allowed">{allowed ? action : 'Restricted'}</button></td>
+                  <td className="px-4 py-3"><div className="flex flex-wrap items-center gap-1"><button type="button" disabled={!allowed} onClick={() => onSelect(log)} className="px-3 py-2 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 disabled:cursor-not-allowed">{allowed ? action : 'Restricted'}</button>{renderExtraAction?.(log)}</div></td>
                 </tr>;
               })}
             </Fragment>;

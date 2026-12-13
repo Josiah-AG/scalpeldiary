@@ -245,3 +245,55 @@ test('the API stays ready after an idle PostgreSQL connection is dropped', { tim
     await control.end();
   }
 });
+
+test('the assigned reviewer can dismiss once, notify the submitter, and leave the log available for reassignment', async () => {
+  const auth = await request('POST', '/auth/login', {
+    email: ids.other + '@example.invalid',
+    password: 'NewFixturePassword123'
+  });
+  assert.equal(auth.status, 200);
+  tokens.other = auth.data.token;
+  const body = { ...logBody(), yearId: years.other, supervisorId: ids.resident };
+  const created = await request('POST', '/logs', body, 'other');
+  assert.equal(created.status, 201);
+  const logId = created.data.id;
+  const endpoint = `/logs/${logId}/dismiss-assignment`;
+
+  try {
+    assert.equal((await request('POST', endpoint, {}, 'master')).status, 403);
+    assert.equal((await request('POST', endpoint, {}, 'other')).status, 409);
+    const attempts = await Promise.all([request('POST', endpoint, {}), request('POST', endpoint, {})]);
+    assert.deepEqual(attempts.map(attempt => attempt.status).sort(), [200, 409]);
+
+    const ownLogs = await request('GET', '/logs/my-logs?yearId=' + years.other, undefined, 'other');
+    const retained = ownLogs.data.find(row => row.id === logId);
+    assert.equal(retained.status, 'PENDING');
+    assert.equal(retained.supervisor_id, null);
+    assert.equal((await request('GET', '/logs/to-rate')).data.some(row => row.id === logId), false);
+
+    const notifications = await db.query(
+      'SELECT user_id, notification_type, read FROM notifications WHERE log_id = $1 ORDER BY notification_type', [logId]
+    );
+    assert.deepEqual(notifications.rows, [
+      { user_id: ids.other, notification_type: 'log_dismissed', read: false },
+      { user_id: ids.resident, notification_type: 'procedure', read: true }
+    ]);
+    const outbox = await db.query(
+      "SELECT COUNT(*)::int AS total FROM notification_outbox WHERE user_id = $1 AND url = $2", [ids.other, '/all-procedures?procedureId=' + logId]
+    );
+    assert.equal(outbox.rows[0].total, 1);
+
+    const reassigned = await request('PUT', '/logs/' + logId, body, 'other');
+    assert.equal(reassigned.status, 200);
+    assert.equal(reassigned.data.supervisor_id, ids.resident);
+    const freshNotifications = await db.query(
+      "SELECT COUNT(*)::int AS total FROM notifications WHERE log_id = $1 AND user_id = $2 AND notification_type = 'procedure' AND read = FALSE",
+      [logId, ids.resident]
+    );
+    assert.equal(freshNotifications.rows[0].total, 1);
+    assert.equal((await request('POST', '/logs/' + logId + '/rate', { rating: 80, comment: 'Synthetic assigned review' })).status, 200);
+    assert.equal((await request('POST', endpoint, {})).status, 409);
+  } finally {
+    await db.query('DELETE FROM surgical_logs WHERE id = $1', [logId]);
+  }
+});

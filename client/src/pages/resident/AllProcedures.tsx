@@ -1,5 +1,6 @@
 import { ratingRank } from '../../utils/ratingUtils';
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import Layout from '../../components/Layout';
 import api from '../../api/axios';
 import { format } from 'date-fns';
@@ -9,6 +10,8 @@ import { useAuthStore } from '../../store/authStore';
 import { getResidentRatingBadge, getSupervisorRatingBadge, canSeeExactScores, getRatingLabel, getRatingTextColor } from '../../utils/ratingUtils';
 
 export default function AllProcedures() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const procedureId = searchParams.get('procedureId');
   const [allLogs, setAllLogs] = useState<any[]>([]);
   const [years, setYears] = useState<any[]>([]);
   const [selectedYear, setSelectedYear] = useState<string>('all');
@@ -57,6 +60,20 @@ export default function AllProcedures() {
       fetchLogs();
     }
   }, [selectedYear]);
+
+  useEffect(() => {
+    if (!procedureId || isReadOnlyMode) return;
+    if (selectedYear !== 'all') {
+      setSelectedYear('all');
+      return;
+    }
+    const log = allLogs.find(entry => entry.id === procedureId);
+    if (!log) return;
+    setSelectedLog(log);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('procedureId');
+    setSearchParams(nextParams, { replace: true });
+  }, [allLogs, isReadOnlyMode, procedureId, searchParams, selectedYear, setSearchParams]);
 
   const fetchYears = async () => {
     if (isReadOnlyMode && viewingResidentId) {
@@ -141,7 +158,7 @@ export default function AllProcedures() {
       procedureCategory: log.procedure_category || 'GI Surgery',
       placeOfPractice: log.place_of_practice,
       surgeryRole: log.surgery_role,
-      supervisorId: log.supervisor_id,
+      supervisorId: log.supervisor_id ?? '',
       remark: log.remark || '',
     });
     setShowEditModal(true);
@@ -326,7 +343,7 @@ export default function AllProcedures() {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-sm">{log.surgery_role?.replace(/_/g, ' ')}</td>
-                  <td className="px-4 py-3 text-sm">{log.supervisor_name || log.external_supervisor_name || 'External'}</td>
+                  <td className="px-4 py-3 text-sm">{log.supervisor_name || log.external_supervisor_name || (log.is_detachment ? 'External' : 'Unassigned')}</td>
                   <td className="px-4 py-3 whitespace-nowrap">
                     {log.is_detachment && !log.supervisor_id ? (
                       <span className="px-3 py-1 rounded-full font-semibold text-sm bg-gray-200 text-gray-700">
@@ -437,7 +454,7 @@ export default function AllProcedures() {
               </div>
               <div>
                 <label className="text-sm font-semibold text-gray-600">Supervisor</label>
-                <p className="text-gray-900">{selectedLog.supervisor_name || selectedLog.external_supervisor_name || 'External'}</p>
+                <p className="text-gray-900">{selectedLog.supervisor_name || selectedLog.external_supervisor_name || (selectedLog.is_detachment ? 'External' : 'Unassigned')}</p>
               </div>
               {selectedLog.status === 'NOT_WITNESSED' && (
                 <div className="bg-gray-50 border-l-4 border-gray-400 p-4 rounded">
@@ -471,6 +488,12 @@ export default function AllProcedures() {
               {selectedLog.status === 'PENDING' && (
                 <div className="bg-yellow-50 border-l-4 border-yellow-400 p-4 rounded">
                   <p className="text-yellow-800 font-medium">This procedure has not been rated yet.</p>
+                  {!selectedLog.supervisor_id && !selectedLog.is_detachment && canEdit(selectedLog) && (
+                    <button type="button" className="mt-2 font-semibold text-blue-700 underline"
+                      onClick={() => { setSelectedLog(null); handleEdit(selectedLog); }}>
+                      Select reviewer
+                    </button>
+                  )}
                 </div>
               )}
             </div>
