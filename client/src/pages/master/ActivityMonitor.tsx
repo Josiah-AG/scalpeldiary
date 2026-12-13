@@ -125,8 +125,12 @@ export default function ActivityMonitor() {
                   <SortHeader label="Year" active={sortKey==='current_year'} dir={sortDir} onClick={() => toggleSort('current_year')} />
                   <SortHeader label="Last Seen" active={sortKey==='last_seen'} dir={sortDir} onClick={() => toggleSort('last_seen')} />
                   <SortHeader label="Last Action" active={sortKey==='last_action'} dir={sortDir} onClick={() => toggleSort('last_action')} />
-                  <SortHeader label="Procs" active={sortKey==='procedures_total'} dir={sortDir} onClick={() => toggleSort('procedures_total')} />
-                  <SortHeader label="Pres" active={sortKey==='presentations_total'} dir={sortDir} onClick={() => toggleSort('presentations_total')} />
+                  <SortHeader label="Total Procedures" active={sortKey==='procedures_total'} dir={sortDir} onClick={() => toggleSort('procedures_total')} />
+                  <SortHeader label="Own Rated / Verified" active={sortKey==='procedures_rated'} dir={sortDir} onClick={() => toggleSort('procedures_rated')} />
+                  <SortHeader label="Own Pending" active={sortKey==='procedures_pending'} dir={sortDir} onClick={() => toggleSort('procedures_pending')} />
+                  <SortHeader label="Awaiting Their Rating" active={sortKey==='procedures_to_rate'} dir={sortDir} onClick={() => toggleSort('procedures_to_rate')} />
+                  <SortHeader label="Rated by Them" active={sortKey==='procedures_rated_as_reviewer'} dir={sortDir} onClick={() => toggleSort('procedures_rated_as_reviewer')} />
+                  <SortHeader label="Presentations" active={sortKey==='presentations_total'} dir={sortDir} onClick={() => toggleSort('presentations_total')} />
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200">
@@ -145,6 +149,10 @@ export default function ActivityMonitor() {
                       <td className="px-3 py-3 text-sm">{noSeen ? <span className="text-red-500 text-xs">Never</span> : fmtDate(r.last_seen)}</td>
                       <td className="px-3 py-3 text-sm">{noAction ? <span className="text-gray-400 text-xs">None</span> : fmtDate(r.last_action)}</td>
                       <td className="px-3 py-3 text-sm font-semibold">{r.procedures_total || 0}</td>
+                      <td className="px-3 py-3 text-sm tabular-nums">{r.procedures_rated ?? '—'}</td>
+                      <td className="px-3 py-3 text-sm tabular-nums">{r.procedures_pending ?? '—'}</td>
+                      <td className="px-3 py-3 text-sm tabular-nums">{r.procedures_to_rate ?? '—'}</td>
+                      <td className="px-3 py-3 text-sm tabular-nums">{r.procedures_rated_as_reviewer ?? '—'}</td>
                       <td className="px-3 py-3 text-sm font-semibold">{r.presentations_total || 0}</td>
                     </tr>
                   );

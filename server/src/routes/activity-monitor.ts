@@ -153,15 +153,33 @@ router.get('/resident-activity', authenticate, async (req: AuthRequest, res) => 
   try {
     const result = await query(
       `SELECT u.id, u.name, u.email, u.last_seen, u.is_pwa,
-              (SELECT MAX(year) FROM resident_years WHERE resident_id = u.id) as current_year,
+              training.current_year,
               (SELECT MAX(login_time) FROM login_sessions WHERE user_id = u.id) as last_login,
               GREATEST(
-                (SELECT MAX(created_at) FROM surgical_logs WHERE resident_id = u.id),
+                procedures.last_created_at,
                 (SELECT MAX(created_at) FROM presentations WHERE resident_id = u.id)
               ) as last_action,
-              (SELECT COUNT(*) FROM surgical_logs WHERE resident_id = u.id) as procedures_total,
+              procedures.procedures_total, procedures.procedures_rated, procedures.procedures_pending,
+              CASE WHEN training.current_year >= 2 OR reviews.has_assignments THEN reviews.pending END AS procedures_to_rate,
+              CASE WHEN training.current_year >= 2 OR reviews.has_assignments THEN reviews.rated END AS procedures_rated_as_reviewer,
               (SELECT COUNT(*) FROM presentations WHERE resident_id = u.id) as presentations_total
        FROM users u
+       CROSS JOIN LATERAL (
+         SELECT MAX(year) AS current_year FROM resident_years WHERE resident_id = u.id
+       ) training
+       CROSS JOIN LATERAL (
+         SELECT MAX(created_at) AS last_created_at,
+                COUNT(*) AS procedures_total,
+                COUNT(*) FILTER (WHERE status = 'RATED' OR detachment_verified) AS procedures_rated,
+                COUNT(*) FILTER (WHERE status = 'PENDING' AND detachment_verified IS NOT TRUE) AS procedures_pending
+         FROM surgical_logs WHERE resident_id = u.id
+       ) procedures
+       CROSS JOIN LATERAL (
+         SELECT COUNT(*) > 0 AS has_assignments,
+                COUNT(*) FILTER (WHERE status = 'PENDING') AS pending,
+                COUNT(*) FILTER (WHERE status = 'RATED') AS rated
+         FROM surgical_logs WHERE supervisor_id = u.id AND resident_id <> u.id
+       ) reviews
        WHERE u.role = 'RESIDENT' AND u.is_suspended = false
        ORDER BY u.name`
     );

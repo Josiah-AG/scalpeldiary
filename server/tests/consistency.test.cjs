@@ -179,3 +179,45 @@ test('only the assigned senior can edit a review within 24 hours of the original
     await db.query('DELETE FROM resident_years WHERE id = $1', [seniorYear]);
   }
 });
+
+test('resident activity separates own procedures from assigned ratings', async () => {
+  const activity = '/activity-monitor/resident-activity';
+  assert.equal((await request('GET', activity)).status, 403);
+  const before = await request('GET', activity, undefined, 'master');
+  assert.equal(before.status, 200);
+  const priorJunior = before.data.find(row => row.id === ids.other);
+  const priorSenior = before.data.find(row => row.id === ids.resident);
+  const inserted = [];
+
+  try {
+    for (const [status, verified, rating] of [
+      ['PENDING', false, null], ['RATED', false, 0],
+      ['PENDING', true, null], ['NOT_WITNESSED', false, null]
+    ]) {
+      const result = await db.query(
+        `INSERT INTO surgical_logs
+           (resident_id, year_id, supervisor_id, date, mrn, age, sex, diagnosis, procedure, procedure_type,
+            procedure_category, place_of_practice, surgery_role, status, detachment_verified, rating)
+         VALUES ($1, $2, $3, '2026-10-07', 'MONITOR-SYNTHETIC', 30, 'MALE', 'Synthetic', 'Synthetic',
+                 'ELECTIVE', 'Minor Surgery', 'Y12HMC', 'PRIMARY_SURGEON', $4, $5, $6) RETURNING id`,
+        [ids.other, years.other, ids.resident, status, verified, rating]
+      );
+      inserted.push(result.rows[0].id);
+    }
+
+    const response = await request('GET', activity, undefined, 'master');
+    assert.equal(response.status, 200);
+    const junior = response.data.find(row => row.id === ids.other);
+    const senior = response.data.find(row => row.id === ids.resident);
+    assert.equal(Number(junior.procedures_total) - Number(priorJunior.procedures_total), 4);
+    assert.equal(Number(junior.procedures_rated) - Number(priorJunior.procedures_rated), 2);
+    assert.equal(Number(junior.procedures_pending) - Number(priorJunior.procedures_pending), 1);
+    assert.equal(junior.procedures_to_rate, null);
+    assert.equal(junior.procedures_rated_as_reviewer, null);
+    assert.equal(Number(senior.procedures_to_rate) - Number(priorSenior.procedures_to_rate), 2);
+    assert.equal(Number(senior.procedures_rated_as_reviewer) - Number(priorSenior.procedures_rated_as_reviewer), 1);
+    assert.equal(senior.procedures_total, priorSenior.procedures_total);
+  } finally {
+    await db.query('DELETE FROM surgical_logs WHERE id = ANY($1::uuid[])', [inserted]);
+  }
+});
