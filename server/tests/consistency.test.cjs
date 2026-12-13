@@ -221,3 +221,27 @@ test('resident activity separates own procedures from assigned ratings', async (
     await db.query('DELETE FROM surgical_logs WHERE id = ANY($1::uuid[])', [inserted]);
   }
 });
+
+test('the API stays ready after an idle PostgreSQL connection is dropped', { timeout: 5000 }, async () => {
+  const { Client } = require('pg');
+  const control = new Client({ connectionString: dbUrl });
+  await control.connect();
+  try {
+    const connection = await db.connect();
+    let pid;
+    try {
+      const { rows } = await connection.query('SELECT pg_backend_pid() AS pid');
+      pid = rows[0].pid;
+    } finally {
+      connection.release();
+    }
+
+    const dropped = new Promise(resolve => db.once('remove', resolve));
+    const { rows } = await control.query('SELECT pg_terminate_backend($1) AS terminated', [pid]);
+    assert.equal(rows[0].terminated, true);
+    await dropped;
+    assert.equal((await fetch(base + '/ready')).status, 200);
+  } finally {
+    await control.end();
+  }
+});
