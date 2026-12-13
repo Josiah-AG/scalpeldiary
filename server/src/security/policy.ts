@@ -33,16 +33,38 @@ export function residentResponse(value: any, viewerId: string): any {
   return result;
 }
 
-export async function supervisorAssignment(req: AuthRequest, res: Response, next: NextFunction) {
+// Stable account IDs keep the policy in effect if a display name changes.
+export const procedureTestAccounts = {
+  resident: 'c006079d-5219-4e0f-a30d-a0636edce619',
+  senior: 'd8456fae-6700-4dd8-ab40-cc93bec9925b',
+};
+const testAssignmentMessage = 'This account is for testing only. Please select the Senior Resident or Senior who supervised your procedure.';
+
+export function supervisorAssignment(req: AuthRequest, res: Response, next: NextFunction) {
+  return validateSupervisorAssignment(req, res, next, false);
+}
+
+export function procedureSupervisorAssignment(req: AuthRequest, res: Response, next: NextFunction) {
+  return validateSupervisorAssignment(req, res, next, true);
+}
+
+async function validateSupervisorAssignment(req: AuthRequest, res: Response, next: NextFunction, isProcedure: boolean) {
  const id=req.body.supervisorId;
  if (!id) return next();
  if (id === req.user?.id) return res.status(400).json({error:'You cannot supervise your own record'});
  try {
-  const supervisor=await query('SELECT role,is_suspended FROM users WHERE id=$1',[id]);
-  const role=supervisor.rows[0]?.role;
-  if (!role || supervisor.rows[0].is_suspended || !['RESIDENT','SUPERVISOR'].includes(role)) return res.status(400).json({error:'Invalid supervisor'});
+  const supervisor=await query('SELECT id,role,is_suspended FROM users WHERE id=$1',[id]);
+  const reviewer = supervisor.rows[0];
+  const role = reviewer?.role;
+  if (!role || reviewer.is_suspended || !['RESIDENT','SUPERVISOR'].includes(role)) return res.status(400).json({error:'Invalid supervisor'});
+  if (isProcedure && (
+    reviewer.id === procedureTestAccounts.resident ||
+    (reviewer.id === procedureTestAccounts.senior && req.user?.id !== procedureTestAccounts.resident)
+  )) {
+    return res.status(403).json({ error: testAssignmentMessage });
+  }
   if(role === 'RESIDENT') {
-   if(req.baseUrl.includes('presentations')) return res.status(400).json({error:'Presentations require a supervisor'});
+   if(!isProcedure) return res.status(400).json({error:'Presentations require a supervisor'});
    const years=await query('SELECT resident_id,MAX(year) AS year FROM resident_years WHERE resident_id=ANY($1::uuid[]) GROUP BY resident_id',[[id,req.user!.id]]);
    const senior=years.rows.find(x=>x.resident_id===id)?.year || 0;
    const junior=years.rows.find(x=>x.resident_id===req.user!.id)?.year || 0;

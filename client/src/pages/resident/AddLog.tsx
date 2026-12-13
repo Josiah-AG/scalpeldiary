@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { isAxiosError } from 'axios';
 import Layout from '../../components/Layout';
 import api from '../../api/axios';
 import { getAllCategories, getAllProceduresForCategory } from '@shared/procedureUtils';
@@ -217,7 +218,8 @@ export default function AddLog() {
       // Scroll to top to show success message
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
-      alert('Failed to create log(s)');
+      const message = isAxiosError(error) ? error.response?.data?.error : undefined;
+      alert(typeof message === 'string' ? message : 'Failed to create log(s)');
     } finally {
       setLoading(false);
     }

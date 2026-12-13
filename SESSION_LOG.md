@@ -310,3 +310,45 @@ Dr. Beimnet has five recorded successful logins and 16 procedure-rating activity
 **Assignment workflow:** Added Dismiss assignment to the Senior Resident and Supervisor pending-procedure tables. Only the currently assigned reviewer can remove an assignment, and only while the log is pending. The procedure stays in the submitter’s records. The assignment removal, reviewer notification cleanup, submitter notification, and queued push commit together. The submitter can open the exact procedure from the notification and use the existing current-year edit workflow to select a reviewer. Reassignment sends a new review notification. No schema changes.
 
 **Files and checks:** Updated `server/src/routes/logs.ts`, `server/src/utils/notifications.ts`, `server/tests/consistency.test.cjs`, the shared procedure table and dismissal control, the review queues, notification components, layout badges and the resident All Procedures screen. Both production builds, nine frontend tests, 27 isolated PostgreSQL tests, and whitespace checks passed. Browser smoke checks confirmed cancellation, dismissal for both reviewer roles, the submitter notification, and opening the reassignment form. Production verification follows.
+
+**Release verified:** Revision `52f972d` succeeded on Railway (`b27da965-71cf-4266-9b3e-db4fe6b337dc`) and Cloudflare Pages (`f56a2b2e-d3bf-49b6-b983-9ccc6e9efa8c`). GitHub Actions `49108032976` passed. Railway returned ready and the public entry, senior queue, supervisor queue, and All Procedures assets matched the tested build. The dismissal flow used test accounts for verification. Real-device push delivery was not exercised. The isolated app and PostgreSQL instance were stopped.
+
+## 2026-12-13 — Clear test reviewers’ queues and brand the reminder PDF
+
+**Production change:** Matched exactly one Test Resident account (Resident, Year 3) and one Test Senior account (Supervisor). Dismissed only pending review assignments, 39 for Test Resident and 17 for Test Senior. Preserved all procedure logs and completed history. The transaction created 56 in-app submitter notifications and 56 queued push jobs with links to the original procedures. A separate read-only query confirmed both test queues had zero pending assignments. Push delivery to individual devices was not verified. No application code or schema changes.
+
+**Report:** Refreshed the production snapshot after dismissal. The branded PDF excludes both test accounts and lists 24 residents with 285 outstanding procedure entries at 15:17 EAT, ordered from highest to lowest. Used the current app logo and blue theme and kept the requested reminder. Rendered the A4 page and checked every extracted row against the new snapshot.
+
+## 2026-12-13 — Resident and supervisor pending ratings PDFs
+
+Updated the branded resident report and created a matching supervisor report from a single read-only production snapshot at 15:20 EAT. Sorted 24 residents with 285 pending procedure entries and 26 supervisors with 733 pending procedure entries, each from highest to lowest. Removed the source and test-account footer text. Each PDF has a sign-in link and role-specific steps for opening the review queue, checking the assigned procedure, submitting ratings and feedback, and dismissing mistaken assignments. Verified both one-page layouts and every extracted table row against the snapshot. No production data was modified and the PDFs were not distributed.
+
+## 2026-12-13 — Senior resident report specialties and review guidance
+
+Refreshed the senior resident PDF with a Specialty column sourced from resident profiles and verified all 24 rows, totaling 285 pending procedures. Added supportive guidance to leave the score blank and provide a short note when a procedure was not witnessed, and to direct the submitter to a qualified reviewer when verification is needed. The current screen requires a comment, and the API classifies blank scores as Not Witnessed. Those reviews are outside the verified progress count. The PDF reflects the current workflow. Reviewed the one-page render and checked the sign-in link and extracted rows. No production writes.
+
+## 2026-12-13 — Correct report audience for specialties and review guidance
+
+Restored the prior senior resident report and added the Specialty column and unwitnessed-procedure notice to the supervisor report. A read-only snapshot supplied and verified 26 supervisors, their specialties, and 733 pending procedure assignments. Supervisors can leave score and comment blank to record Not Witnessed. The report directs procedures that still require verification to an appropriate reviewer. Re-rendered both JPEGs from the corrected one-page PDFs and visually checked the supervisor layout. No production data was modified.
+
+## 2026-12-13 — Shorter notices and themed ratings-report exports
+
+Restyled the resident and supervisor PDFs and JPEGs with the app logo, blue palette, alternating rows, and bold navigation and action labels. Kept the specialty column and Not Witnessed guidance on the supervisor report. Used the existing dated snapshots and verified role-specific content, totals, and full-page JPEG dimensions. No production data changed.
+
+## 2026-12-13 — English mobile video tutorial
+
+Recorded the running ScalpelDiary app at mobile size with touch interaction in Chrome using an isolated PostgreSQL database and fictional training accounts. The 2:45 portrait MP4 covers Resident, Supervisor, Management Access, and Chief Resident workflows. Added English narration, selectable English captions, and role chapters. Confirmed the demo procedure submission, rating, dismissal, detachment verification, and presentation assignment in the isolated database. Visually checked footage from all chapters, verified the audio and caption tracks, and decoded the full exported video without errors. Stopped the local recording app and database afterward. No production records, patient data, or account credentials were shown or changed. The recording uses mobile browser emulation.
+
+## 2026-12-13 — Standalone mobile tutorial videos
+
+Exported the recorded Resident, Supervisor, Management Access and Chief Resident chapters as separate portrait MP4s with the original English narration and individually timed English captions. Verified playback decoding and track presence for all four files. No production data or application code changed.
+
+## 2026-12-13 — Revised mobile tutorial setup and narration
+
+Rebuilt all four standalone tutorials with iPhone Safari and Android Chrome installation guides, followed by real sign-ins using isolated demo accounts. Replaced the earlier system voice with locally generated Kokoro neural English narration and updated the captions. Replaced the dark portrait margins with a blue-tinted blurred copy of the app footage. Verified the installation and sign-in captions, audio and video decoding, and visual composition. The videos use mobile browser emulation. The installation steps are illustrated guides, while the sign-in and role screens are live recordings. Stopped the isolated app and database. No production data or app code changed.
+
+## 2026-12-13 — Restrict procedure assignments to test accounts
+
+Test Resident and Test Senior are protected using their stable account IDs, so a display-name change cannot remove the protection. Procedure creation, batch submission, and editing or reassignment reject Test Resident as a reviewer and permit Test Senior only when the authenticated submitter is Test Resident. The Add Procedure screen now shows the server's error in its pop-up, matching the existing edit screens. The approved message is “This account is for testing only. Please select the Senior Resident or Senior who supervised your procedure.” The policy is scoped to procedures.
+
+Both builds, nine frontend tests, 28 isolated PostgreSQL tests, and whitespace checks passed. The PostgreSQL regression covers both destination accounts, uppercase IDs, the direct and batch routes, edit and reassignment, the rejected write, and the Test Resident exception. A mobile Chrome run verified both pop-ups and the allowed submission after clearing old synthetic notifications that obstructed the initial smoke attempt. No schema or production data changes. Production verification follows.

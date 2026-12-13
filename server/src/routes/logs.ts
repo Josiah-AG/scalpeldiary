@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { transactional } from '../database/transaction';
-import { residentScope, ownedYear, validRating, supervisorAssignment } from '../security/policy';
+import { residentScope, ownedYear, validRating, procedureSupervisorAssignment } from '../security/policy';
 import { Router } from 'express';
 import { query } from '../database/db';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
@@ -141,7 +141,7 @@ const createLog = async (req: AuthRequest, res: any) => {
     res.status(500).json({ error: 'Failed to create log' });
   }
 };
-router.post('/', authenticate, ownedYear, supervisorAssignment, transactional(createLog));
+router.post('/', authenticate, ownedYear, procedureSupervisorAssignment, transactional(createLog));
 
 
 router.post('/batch', authenticate, transactional(async (req: AuthRequest, res) => {
@@ -162,7 +162,7 @@ router.post('/batch', authenticate, transactional(async (req: AuthRequest, res) 
     const response: any = {status(code: number) {status=code;return this;},json(data: any) {output=data;return this;}};
     await ownedYear(nested, response, () => {valid=true;});
     if (!valid) return res.status(status).json(output);
-    valid=false; await supervisorAssignment(nested,response,()=>{valid=true;});
+    valid=false; await procedureSupervisorAssignment(nested,response,()=>{valid=true;});
     if(!valid) return res.status(status).json(output);
     await createLog(nested, response);
     if (status >= 400) return res.status(status).json(output);
@@ -519,7 +519,7 @@ router.post('/:logId/postop-followup', authenticate, transactional(async (req: A
 }));
 
 // Update log (only if not rated)
-router.put('/:logId', authenticate, supervisorAssignment, transactional(async (req: AuthRequest, res) => {
+router.put('/:logId', authenticate, procedureSupervisorAssignment, transactional(async (req: AuthRequest, res) => {
   try {
     const { logId } = req.params;
     const {

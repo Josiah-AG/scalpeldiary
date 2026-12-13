@@ -297,3 +297,49 @@ test('the assigned reviewer can dismiss once, notify the submitter, and leave th
     await db.query('DELETE FROM surgical_logs WHERE id = $1', [logId]);
   }
 });
+
+test('only Test Resident can assign procedures to Test Senior', async () => {
+  const { procedureTestAccounts } = require('../dist/security/policy');
+  const blockedMessage = 'This account is for testing only. Please select the Senior Resident or Senior who supervised your procedure.';
+  const password = await bcrypt.hash('FixturePassword123', 4);
+  for (const [account, role, name] of [
+    [procedureTestAccounts.resident, 'RESIDENT', 'Test Resident'],
+    [procedureTestAccounts.senior, 'SUPERVISOR', 'Test Senior']
+  ]) {
+    await db.query(
+      'INSERT INTO users(id,email,name,password,role) VALUES($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING',
+      [account, account + '@example.invalid', name, password, role]
+    );
+  }
+  await db.query(
+    'INSERT INTO resident_years(resident_id,year) VALUES($1,3) ON CONFLICT(resident_id,year) DO NOTHING',
+    [procedureTestAccounts.resident]
+  );
+  const currentYear = async id => (await db.query(
+    'SELECT id FROM resident_years WHERE resident_id=$1 ORDER BY year DESC LIMIT 1', [id]
+  )).rows[0].id;
+
+  const body = { ...logBody(), yearId: await currentYear(ids.resident), mrn: 'TEST-REVIEWER-' + randomUUID() };
+  const blocked = { status: 403, data: { error: blockedMessage } };
+  for (const supervisorId of Object.values(procedureTestAccounts)) {
+    const record = { ...body, supervisorId: supervisorId.toUpperCase() };
+    assert.deepEqual(await request('POST', '/logs', record), blocked);
+    assert.deepEqual(await request('POST', '/logs/batch', { requestKey: randomUUID(), records: [record] }), blocked);
+  }
+  const { rows: [unsaved] } = await db.query('SELECT COUNT(*)::int AS total FROM surgical_logs WHERE mrn=$1', [body.mrn]);
+  assert.equal(unsaved.total, 0);
+
+  const unassigned = await request('POST', '/logs', { ...body, supervisorId: null, isDetachment: true });
+  assert.equal(unassigned.status, 201);
+  assert.deepEqual(await request('PUT', '/logs/' + unassigned.data.id, {
+    ...body, supervisorId: procedureTestAccounts.senior
+  }), blocked);
+  const existing = await db.query('SELECT supervisor_id FROM surgical_logs WHERE id=$1', [unassigned.data.id]);
+  assert.equal(existing.rows[0].supervisor_id, null);
+
+  tokens.testResident = jwt.sign({ id: procedureTestAccounts.resident, role: 'RESIDENT', version: 0 }, process.env.JWT_SECRET);
+  const allowed = { ...body, mrn: 'ALLOWED-TEST-' + randomUUID(), yearId: await currentYear(procedureTestAccounts.resident), supervisorId: procedureTestAccounts.senior };
+  const created = await request('POST', '/logs/batch', { requestKey: randomUUID(), records: [allowed] }, 'testResident');
+  assert.equal(created.status, 201);
+  assert.equal(created.data[0].supervisor_id, procedureTestAccounts.senior);
+});
