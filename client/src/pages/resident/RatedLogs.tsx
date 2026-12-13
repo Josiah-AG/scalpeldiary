@@ -13,6 +13,12 @@ export default function RatedLogs() {
   const [years, setYears] = useState<any[]>([]);
   const [selectedYear, setSelectedYear] = useState<string>('');
   const [selectedLog, setSelectedLog] = useState<any>(null);
+  const [editingRating, setEditingRating] = useState(false);
+  const [editScore, setEditScore] = useState('');
+  const [editComment, setEditComment] = useState('');
+  const [editError, setEditError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [expired, setExpired] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [filters, setFilters] = useState({
     startDate: '',
@@ -75,6 +81,47 @@ export default function RatedLogs() {
       // For Year 2+ residents, show logs they rated as supervisor
       const response = await api.get('/logs/rated');
       setLogs(response.data);
+    }
+  };
+
+  const editDeadline = !isReadOnlyMode && user?.role === 'RESIDENT' && selectedLog?.rating_edit_deadline
+    ? new Date(selectedLog.rating_edit_deadline).getTime()
+    : null;
+  const canEditRating = editDeadline !== null && !expired && editDeadline > Date.now();
+
+  useEffect(() => {
+    setExpired(false);
+    if (editDeadline === null || editDeadline <= Date.now()) return;
+    const timer = window.setTimeout(() => setExpired(true), editDeadline - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [editDeadline]);
+
+  const closeDetails = () => {
+    setSelectedLog(null);
+    setEditingRating(false);
+    setEditError('');
+  };
+
+  const saveRating = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!canEditRating || saving) return;
+    setSaving(true);
+    setEditError('');
+    try {
+      const { data } = await api.post(`/logs/${selectedLog.id}/rate`, {
+        rating: editScore === '' ? null : Number(editScore),
+        comment: editComment,
+        editRating: true,
+      });
+      const updatedLog = { ...selectedLog, ...data };
+      setLogs(previous => previous.map(log => log.id === updatedLog.id ? updatedLog : log));
+      setSelectedLog(updatedLog);
+      setEditingRating(false);
+    } catch (error: any) {
+      if (error.response?.status === 409) setExpired(true);
+      setEditError(error.response?.data?.error ?? 'Could not save the rating. Please try again.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -227,7 +274,7 @@ export default function RatedLogs() {
           <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
             <div className="bg-gradient-to-r from-blue-600 to-blue-700 text-white px-4 sm:px-6 py-4 flex justify-between items-center sticky top-0">
               <h3 className="text-lg sm:text-xl font-bold">Log Details</h3>
-              <button onClick={() => setSelectedLog(null)} className="hover:bg-blue-800 p-2 rounded-lg">
+              <button onClick={closeDetails} disabled={saving} aria-label="Close details" className="hover:bg-blue-800 p-2 rounded-lg">
                 <X size={24} />
               </button>
             </div>
@@ -276,21 +323,54 @@ export default function RatedLogs() {
                   <p className="text-gray-900">{selectedLog.surgery_role?.replace(/_/g, ' ')}</p>
                 </div>
               </div>
-              {selectedLog.rating != null && (
-                <>
-                  <div>
-                    <label className="text-sm font-semibold text-gray-600">Rating</label>
-                    <p className={'text-2xl font-bold ' + getRatingTextColor(selectedLog.rating)}>
-                      {showExact ? selectedLog.rating + '/100' : getRatingLabel(selectedLog.rating)}
-                    </p>
+              <div>
+                <label className="text-sm font-semibold text-gray-600">Rating</label>
+                {selectedLog.rating != null ? (
+                  <p className={'text-2xl font-bold ' + getRatingTextColor(selectedLog.rating)}>
+                    {showExact ? selectedLog.rating + '/100' : getRatingLabel(selectedLog.rating)}
+                  </p>
+                ) : selectedLog.status === 'NOT_WITNESSED' && <p>Not Witnessed</p>}
+              </div>
+              {selectedLog.comment && (
+                <div>
+                  <label className="text-sm font-semibold text-gray-600">Comment</label>
+                  <p className="text-gray-900 bg-gray-50 p-4 rounded-lg">{selectedLog.comment}</p>
+                </div>
+              )}
+              {editDeadline !== null && (
+                <p className="text-sm text-gray-600">
+                  {canEditRating ? `Editable until ${new Date(editDeadline).toLocaleString()}` : 'The 24-hour rating edit window has closed.'}
+                </p>
+              )}
+              {editError && <p role="alert" className="text-sm text-red-700">{editError}</p>}
+              {canEditRating && !editingRating && (
+                <button type="button" className="rounded-lg bg-blue-600 px-4 py-2 text-white" onClick={() => {
+                  setEditScore(selectedLog.rating == null ? '' : String(selectedLog.rating));
+                  setEditComment(selectedLog.comment ?? '');
+                  setEditingRating(true);
+                }}>Edit rating</button>
+              )}
+              {canEditRating && editingRating && (
+                <form onSubmit={saveRating} className="space-y-3 border-t pt-4">
+                  <label className="block text-sm font-medium">
+                    Rating (0–100, leave blank if not witnessed)
+                    <input type="number" min="0" max="100" step="1" value={editScore}
+                      onChange={event => setEditScore(event.target.value)} className="mt-1 block w-full rounded-lg border p-2" />
+                  </label>
+                  <label className="block text-sm font-medium">
+                    Comment
+                    <textarea value={editComment} onChange={event => setEditComment(event.target.value)}
+                      className="mt-1 block w-full rounded-lg border p-2" rows={4} required />
+                  </label>
+                  <div className="flex gap-3">
+                    <button type="submit" disabled={saving || !editComment.trim()}
+                      className="rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50">
+                      {saving ? 'Saving…' : 'Save rating'}
+                    </button>
+                    <button type="button" onClick={() => { setEditingRating(false); setEditError(''); }} disabled={saving}
+                      className="rounded-lg bg-gray-100 px-4 py-2">Cancel</button>
                   </div>
-                  {selectedLog.comment && (
-                    <div>
-                      <label className="text-sm font-semibold text-gray-600">Comment</label>
-                      <p className="text-gray-900 bg-gray-50 p-4 rounded-lg">{selectedLog.comment}</p>
-                    </div>
-                  )}
-                </>
+                </form>
               )}
               {selectedLog.postop_followup_comment && (
                 <div className="border-t pt-4">

@@ -1,72 +1,14 @@
-import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Layout from '../../components/Layout';
-import api from '../../api/axios';
 import { Users, ChevronRight, Star, FileText, Presentation, User } from 'lucide-react';
 
-interface ResidentSummary {
-  id: number;
-  name: string;
-  profilePicture: string | null;
-  avgProcedureRating: number;
-  avgPresentationRating: number;
-  totalProcedures: number;
-  totalPresentations: number;
-  ratedLogs?: number;
-  is_chief_resident?: boolean;
-  yearProgress?: {
-    year: number;
-    overallProgress: number;
-    totalRequired: number;
-    totalAchieved: number;
-  };
-}
+import { useResidentYearCards } from '../../api/useResidentYearCards';
 
 export default function ResidentBrowsing() {
-  const [selectedYear, setSelectedYear] = useState<number | null>(null);
-  const [residents, setResidents] = useState<ResidentSummary[]>([]);
-  const [loading, setLoading] = useState(false);
+  const { selectedYear, residents, loading, error, selectYear } = useResidentYearCards();
   const navigate = useNavigate();
 
-  const fetchResidentsByYear = async (year: number) => {
-    setLoading(true);
-    try {
-      const response = await api.get(`/analytics/supervisor/residents?year=${year}`);
-      const residentsData = response.data;
-      
-      // Fetch progress for each resident
-      const residentsWithProgress = await Promise.all(
-        residentsData.map(async (resident: ResidentSummary) => {
-          try {
-            // Get the resident's year ID
-            const yearsResponse = await api.get(`/users/resident-years/${resident.id}`);
-            const residentYears = yearsResponse.data;
-            const currentYear = residentYears.find((y: any) => y.year === year);
-            
-            if (currentYear) {
-              const progressResponse = await api.get(`/progress/year/${currentYear.id}?residentId=${resident.id}`);
-              return {
-                ...resident,
-                yearProgress: progressResponse.data
-              };
-            }
-          } catch (error) {
-            console.error(`Failed to fetch progress for resident ${resident.id}:`, error);
-          }
-          return resident;
-        })
-      );
-      
-      setResidents(residentsWithProgress);
-      setSelectedYear(year);
-    } catch (error) {
-      console.error('Failed to fetch residents:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const viewResidentProfile = (residentId: number) => {
+  const viewResidentProfile = (residentId: string) => {
     // Store the resident ID in sessionStorage for read-only mode
     sessionStorage.setItem('viewingResidentId', residentId.toString());
     sessionStorage.setItem('isReadOnlyMode', 'true');
@@ -96,7 +38,7 @@ export default function ResidentBrowsing() {
           return (
             <button
               key={year}
-              onClick={() => fetchResidentsByYear(year)}
+              onClick={() => selectYear(year)}
               className={`relative p-6 rounded-xl transition-all transform hover:scale-105 ${
                 isSelected
                   ? `bg-gradient-to-br ${colors.bg} text-white shadow-xl`
@@ -129,13 +71,15 @@ export default function ResidentBrowsing() {
               Year {selectedYear} Residents
             </h3>
             <p className="text-sm opacity-90">
-              {loading ? 'Loading...' : `${residents.length} resident${residents.length !== 1 ? 's' : ''} found`}
+              {loading ? 'Loading residents…' : error ? 'Could not load residents' : `${residents.length} resident${residents.length !== 1 ? 's' : ''} found`}
             </p>
           </div>
           
           <div className="p-6">
             {loading ? (
               <p className="text-gray-500 text-center py-8">Loading residents...</p>
+            ) : error ? (
+              <button className="text-blue-700 underline" onClick={() => selectYear(selectedYear)}>Retry</button>
             ) : residents.length === 0 ? (
               <div className="text-center py-12">
                 <Users className="w-16 h-16 text-gray-300 mx-auto mb-4" />
@@ -153,7 +97,8 @@ export default function ResidentBrowsing() {
                     <div className="flex items-center space-x-4 mb-4">
                       {resident.profilePicture ? (
                         <img 
-                          src={resident.profilePicture} 
+                          src={resident.profilePicture}
+                          loading="lazy"
                           alt={resident.name}
                           className="w-16 h-16 rounded-full object-cover border-4 border-white shadow-md"
                         />
@@ -185,6 +130,7 @@ export default function ResidentBrowsing() {
                           <span className="text-xs text-gray-600 font-medium">Procedures</span>
                         </div>
                         <p className="text-2xl font-bold text-blue-600">{resident.totalProcedures}</p>
+                        <p className="text-xs font-medium text-gray-600">{resident.pendingProcedures ?? 0} pending</p>
                         {resident.totalProcedures > 0 && (
                           <div className="flex items-center space-x-1 mt-1">
                             <Star className="w-3 h-3 text-yellow-500 fill-current" />

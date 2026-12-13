@@ -209,19 +209,25 @@ router.post('/:logId/rate', authenticate, transactional(async (req: AuthRequest,
   try {
     const { logId } = req.params;
     const { rating, comment, anonymousComment } = req.body;
+    const residentRater = req.user!.role === 'RESIDENT';
+    const editRating = req.body.editRating === true;
+    if (editRating && !residentRater) return res.status(403).json({ error: 'This edit is only for resident ratings' });
     if (rating != null && !validRating(rating)) return res.status(400).json({error:'Rating must be a number between 0 and 100'});
 
     // Check if trying to rate own procedure
     const selfCheck = await query(
-      'SELECT resident_id, procedure_category FROM surgical_logs WHERE id = $1',
-      [logId]
+      'SELECT resident_id, procedure_category FROM surgical_logs WHERE id = $1 AND supervisor_id = $2 FOR UPDATE',
+      [logId, req.user!.id]
     );
-    if (selfCheck.rows.length > 0 && selfCheck.rows[0].resident_id === req.user!.id) {
+    if (selfCheck.rows.length === 0) {
+      return res.status(404).json({ error: 'Log not found or unauthorized' });
+    }
+    if (selfCheck.rows[0].resident_id === req.user!.id) {
       return res.status(403).json({ error: 'You cannot rate your own procedure' });
     }
 
     // If rater is a resident, enforce seniority
-    if (req.user!.role === 'RESIDENT' && selfCheck.rows.length > 0) {
+    if (residentRater) {
       const [myYearRes, resYearRes] = await Promise.all([
         query('SELECT MAX(year) as y FROM resident_years WHERE resident_id = $1', [req.user!.id]),
         query('SELECT MAX(year) as y FROM resident_years WHERE resident_id = $1', [selfCheck.rows[0].resident_id])
@@ -238,14 +244,24 @@ router.post('/:logId/rate', authenticate, transactional(async (req: AuthRequest,
 
     const result = await query(
       `UPDATE surgical_logs
-       SET rating = $1, comment = $2, status = $3, rated_at = NOW(), updated_at = NOW(), anonymous_comment = $6
+       SET rating = $1, comment = $2, status = $3,
+           rated_at = CASE WHEN $7 THEN rated_at ELSE NOW() END,
+           updated_at = NOW(),
+           anonymous_comment = CASE WHEN $7 THEN anonymous_comment ELSE $6 END
        WHERE id = $4 AND supervisor_id = $5
+         AND (NOT $8 OR (
+           ($7 AND status IN ('RATED', 'NOT_WITNESSED')
+                AND rated_at::timestamptz + INTERVAL '24 hours' > statement_timestamp())
+           OR (NOT $7 AND status = 'PENDING')
+         ))
        RETURNING *`,
-      [rating, comment, status, logId, req.user!.id, anonymousComment || null]
+      [rating, comment, status, logId, req.user!.id, anonymousComment || null, editRating, residentRater]
     );
 
     if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Log not found or unauthorized' });
+      return res.status(409).json({
+        error: editRating ? 'The 24-hour rating edit window has closed.' : 'This procedure already has a review.'
+      });
     }
 
     const log = result.rows[0];
@@ -260,7 +276,9 @@ router.post('/:logId/rate', authenticate, transactional(async (req: AuthRequest,
       else ratingLabel = 'Poor';
     }
 
-    const notificationMessage = rating != null
+    const notificationMessage = editRating
+      ? `${supervisorName} updated the review of your surgical log${rating != null ? ` to ${ratingLabel}` : ' to Not Witnessed'}`
+      : rating != null
       ? `Your surgical log has been rated as ${ratingLabel} by ${supervisorName}`
       : `Your surgical log was marked as not witnessed by ${supervisorName}`;
 
@@ -291,14 +309,17 @@ router.get('/rated', authenticate, async (req: AuthRequest, res) => {
       `SELECT sl.*,
               u.name as supervisor_name,
               res.name as resident_name,
-              ry.year as resident_year
+              ry.year as resident_year,
+              CASE WHEN $2 AND sl.status IN ('RATED', 'NOT_WITNESSED')
+                   THEN sl.rated_at::timestamptz + INTERVAL '24 hours'
+              END AS rating_edit_deadline
        FROM surgical_logs sl
        LEFT JOIN users u ON sl.supervisor_id = u.id
        LEFT JOIN users res ON sl.resident_id = res.id
        LEFT JOIN resident_years ry ON sl.year_id = ry.id
        WHERE sl.supervisor_id = $1 AND sl.status IN ('RATED', 'COMMENTED', 'NOT_WITNESSED')
        ORDER BY sl.rated_at DESC`,
-      [req.user!.id]
+      [req.user!.id, req.user!.role === 'RESIDENT']
     );
     res.json(result.rows);
   } catch (error) {

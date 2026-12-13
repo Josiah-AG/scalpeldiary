@@ -78,3 +78,74 @@ test('patient names round-trip through creation and editing without affecting le
 test('deactivating supervisor preserves supervised records',async()=>{assert.equal((await request('DELETE','/users/'+ids.supervisor,undefined,'master')).status,200);assert.equal((await db.query('SELECT count(*) FROM surgical_logs WHERE id=$1',[log])).rows[0].count,'1');assert.equal((await request('GET','/users/me',undefined,'supervisor')).status,401);});
 test('database enforces one active academic year and score bounds',async()=>{await assert.rejects(db.query("INSERT INTO academic_years(year_name,start_month,start_year,is_active) VALUES('Synthetic',7,2099,true)"),{code:'23505'});await assert.rejects(db.query('UPDATE surgical_logs SET rating=101 WHERE id=$1',[log]),{code:'23514'});});
 test('readiness responds and HTTP migration surface is absent',async()=>{assert.equal((await fetch(base+'/ready')).status,200);assert.equal((await request('GET','/migrations')).status,404);});
+
+test('resident year cards include pending counts and matching verified progress', async () => {
+  const inserted = [];
+  try {
+    for (const [status, detachmentVerified] of [['RATED', false], ['PENDING', false], ['PENDING', true], ['NOT_WITNESSED', false]]) {
+      const result = await db.query(
+        `INSERT INTO surgical_logs
+           (resident_id, year_id, date, mrn, age, sex, diagnosis, procedure, procedure_type,
+            procedure_category, place_of_practice, surgery_role, status, detachment_verified)
+         VALUES ($1, $2, '2026-10-07', 'CARD-SYNTHETIC', 30, 'MALE', 'Synthetic', 'Synthetic',
+                 'ELECTIVE', 'Minor Surgery', 'Y12HMC', 'PRIMARY_SURGEON', $3, $4) RETURNING id`,
+        [ids.other, years.other, status, detachmentVerified]
+      );
+      inserted.push(result.rows[0].id);
+    }
+
+    const response = await request('GET', '/analytics/supervisor/residents?year=1', undefined, 'master');
+    assert.equal(response.status, 200);
+    const card = response.data.find(row => row.id === ids.other);
+    assert.equal(card.totalProcedures, 2);
+    assert.equal(card.pendingProcedures, 1);
+    const progress = (await request('GET', `/progress/year/${years.other}?residentId=${ids.other}`, undefined, 'master')).data;
+    const { year, overallProgress, totalRequired, totalAchieved } = progress;
+    assert.deepEqual(card.yearProgress, { year, overallProgress, totalRequired, totalAchieved });
+  } finally {
+    await db.query('DELETE FROM surgical_logs WHERE id = ANY($1::uuid[])', [inserted]);
+  }
+});
+
+test('only the assigned senior can edit a review within 24 hours of the original rating', async () => {
+  const seniorYear = randomUUID();
+  await db.query(
+    'INSERT INTO resident_years(id, resident_id, year) VALUES ($1, $2, 2) ON CONFLICT (resident_id, year) DO NOTHING',
+    [seniorYear, ids.resident]
+  );
+  const result = await db.query(
+    `INSERT INTO surgical_logs
+       (resident_id, year_id, date, mrn, age, sex, diagnosis, procedure, procedure_type,
+        procedure_category, place_of_practice, surgery_role, supervisor_id, status)
+     VALUES ($1, $2, '2026-10-07', 'REVIEW-SYNTHETIC', 30, 'MALE', 'Synthetic', 'Synthetic',
+             'ELECTIVE', 'Minor Surgery', 'Y12HMC', 'PRIMARY_SURGEON', $3, 'PENDING') RETURNING id`,
+    [ids.other, years.other, ids.resident]
+  );
+  const logId = result.rows[0].id;
+  const endpoint = `/logs/${logId}/rate`;
+  const edit = { rating: 0, comment: 'Updated feedback', editRating: true };
+  try {
+    assert.equal((await request('POST', endpoint, edit)).status, 409);
+    const rated = await request('POST', endpoint, { rating: 80, comment: 'Initial feedback' });
+    assert.equal(rated.status, 200);
+
+    const reviews = await request('GET', '/logs/rated');
+    const deadline = reviews.data.find(row => row.id === logId).rating_edit_deadline;
+    assert.equal(Date.parse(deadline) - Date.parse(rated.data.rated_at), 86_400_000);
+    assert.equal((await request('POST', endpoint, { rating: 90 })).status, 409);
+    assert.ok((await request('POST', endpoint, edit, 'master')).status >= 400);
+    const edited = await request('POST', endpoint, edit);
+    assert.equal(edited.status, 200);
+    assert.equal(edited.data.rating, 0);
+    assert.equal(edited.data.comment, edit.comment);
+    assert.equal(edited.data.rated_at, rated.data.rated_at);
+
+    await db.query("UPDATE surgical_logs SET rated_at = NOW() - INTERVAL '24 hours' WHERE id = $1", [logId]);
+    assert.equal((await request('POST', endpoint, { ...edit, rating: 60 })).status, 409);
+    const stored = await db.query('SELECT rating FROM surgical_logs WHERE id = $1', [logId]);
+    assert.equal(stored.rows[0].rating, 0);
+  } finally {
+    await db.query('DELETE FROM surgical_logs WHERE id = $1', [logId]);
+    await db.query('DELETE FROM resident_years WHERE id = $1', [seniorYear]);
+  }
+});

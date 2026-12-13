@@ -1,3 +1,4 @@
+import { calculateYearProgress } from '../shared/procedureUtils';
 import { surgeryCountSql } from '../utils/surgeryGroups';
 import { residentScope, ownedYear, validRating } from '../security/policy';
 import { Router } from 'express';
@@ -360,45 +361,49 @@ router.get('/supervisor/residents', authenticate, authorize('SUPERVISOR', 'MASTE
   try {
     const { year } = req.query;
 
-    // Get all residents whose CURRENT year (max year) matches the requested year
+    // Aggregate each card in one query and reuse the verified logs for progress.
     const residentsResult = await query(
-      `SELECT DISTINCT
-        u.id,
-        u.name,
-        u.profile_picture,
-        u.is_chief_resident,
-        (SELECT COUNT(*) FROM surgical_logs sl
-         JOIN resident_years ry ON sl.year_id = ry.id
-         WHERE sl.resident_id = u.id AND ry.year = $1 AND (sl.status = 'RATED' OR sl.detachment_verified = true)) as total_procedures,
-        (SELECT COUNT(*) FROM presentations p
-         JOIN resident_years ry ON p.year_id = ry.id
-         WHERE p.resident_id = u.id AND ry.year = $1 AND (p.status = 'RATED' OR p.detachment_verified = true)) as total_presentations,
-        (SELECT AVG(rating) FROM surgical_logs sl
-         JOIN resident_years ry ON sl.year_id = ry.id
-         WHERE sl.resident_id = u.id AND ry.year = $1 AND sl.rating IS NOT NULL) as avg_procedure_rating,
-        (SELECT AVG(rating) FROM presentations p
-         JOIN resident_years ry ON p.year_id = ry.id
-         WHERE p.resident_id = u.id AND ry.year = $1 AND p.rating IS NOT NULL) as avg_presentation_rating,
-        (SELECT ${surgeryCountSql('sl')} FROM surgical_logs sl
-         WHERE sl.supervisor_id = u.id AND sl.status != 'PENDING') as rated_logs
+      `SELECT u.id, u.name, u.profile_picture, u.is_chief_resident, ry.year,
+              procedures.*, presentations.*,
+              (SELECT ${surgeryCountSql('sl')} FROM surgical_logs sl
+               WHERE sl.supervisor_id = u.id AND sl.status != 'PENDING') AS rated_logs
        FROM users u
+       JOIN resident_years ry ON ry.resident_id = u.id AND ry.year = $1
+       CROSS JOIN LATERAL (
+         SELECT COUNT(*) FILTER (WHERE sl.status = 'RATED' OR sl.detachment_verified) AS total_procedures,
+                COUNT(*) FILTER (WHERE sl.status = 'PENDING' AND sl.detachment_verified IS NOT TRUE) AS pending_procedures,
+                AVG(sl.rating) AS avg_procedure_rating,
+                COALESCE(jsonb_agg(jsonb_build_object('procedure', sl.procedure, 'surgery_role', sl.surgery_role))
+                  FILTER (WHERE sl.status = 'RATED' OR sl.detachment_verified), '[]'::jsonb) AS verified_logs
+         FROM surgical_logs sl WHERE sl.resident_id = u.id AND sl.year_id = ry.id
+       ) procedures
+       CROSS JOIN LATERAL (
+         SELECT COUNT(*) FILTER (WHERE p.status = 'RATED' OR p.detachment_verified) AS total_presentations,
+                AVG(p.rating) AS avg_presentation_rating
+         FROM presentations p WHERE p.resident_id = u.id AND p.year_id = ry.id
+       ) presentations
        WHERE u.role = 'RESIDENT'
-       AND (SELECT MAX(year) FROM resident_years WHERE resident_id = u.id) = $1
+         AND NOT EXISTS (SELECT 1 FROM resident_years newer WHERE newer.resident_id = u.id AND newer.year > ry.year)
        ORDER BY u.name`,
       [year]
     );
 
-    const residents = residentsResult.rows.map(row => ({
-      id: row.id,
-      name: row.name,
-      profilePicture: row.profile_picture,
-      is_chief_resident: row.is_chief_resident || false,
-      totalProcedures: parseInt(row.total_procedures) || 0,
-      totalPresentations: parseInt(row.total_presentations) || 0,
-      avgProcedureRating: parseFloat(row.avg_procedure_rating) || 0,
-      avgPresentationRating: parseFloat(row.avg_presentation_rating) || 0,
-      ratedLogs: parseInt(row.rated_logs) || 0
-    }));
+    const residents = residentsResult.rows.map(row => {
+      const { year, overallProgress, totalRequired, totalAchieved } = calculateYearProgress(row.year, row.verified_logs);
+      return {
+        id: row.id,
+        name: row.name,
+        profilePicture: row.profile_picture,
+        is_chief_resident: row.is_chief_resident || false,
+        totalProcedures: Number(row.total_procedures),
+        pendingProcedures: Number(row.pending_procedures),
+        totalPresentations: Number(row.total_presentations),
+        avgProcedureRating: Number(row.avg_procedure_rating),
+        avgPresentationRating: Number(row.avg_presentation_rating),
+        ratedLogs: Number(row.rated_logs),
+        yearProgress: { year, overallProgress, totalRequired, totalAchieved }
+      };
+    });
 
     res.json(residents);
   } catch (error) {
