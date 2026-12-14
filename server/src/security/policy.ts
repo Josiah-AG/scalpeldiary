@@ -38,6 +38,16 @@ export const procedureTestAccounts = {
   resident: 'c006079d-5219-4e0f-a30d-a0636edce619',
   senior: 'd8456fae-6700-4dd8-ab40-cc93bec9925b',
 };
+export function isRestrictedTestReviewer(reviewerId: unknown, presenterId: unknown) {
+  // PostgreSQL accepts brace-wrapped UUIDs and UUIDs with optional hyphens.
+  const normalize = (id: unknown) => typeof id === 'string' ? id.toLowerCase().replace(/[{}-]/g, '') : null;
+  const reviewer = normalize(reviewerId);
+  const testResident = normalize(procedureTestAccounts.resident);
+  return reviewer === testResident ||
+    (reviewer === normalize(procedureTestAccounts.senior) && normalize(presenterId) !== testResident);
+}
+
+export const testPresentationAssignmentMessage = 'This account is for testing only. Please select the correct supervisor or moderator.';
 const testAssignmentMessage = 'This account is for testing only. Please select the Senior Resident or Senior who supervised your procedure.';
 
 export function supervisorAssignment(req: AuthRequest, res: Response, next: NextFunction) {
@@ -57,11 +67,8 @@ async function validateSupervisorAssignment(req: AuthRequest, res: Response, nex
   const reviewer = supervisor.rows[0];
   const role = reviewer?.role;
   if (!role || reviewer.is_suspended || !['RESIDENT','SUPERVISOR'].includes(role)) return res.status(400).json({error:'Invalid supervisor'});
-  if (isProcedure && (
-    reviewer.id === procedureTestAccounts.resident ||
-    (reviewer.id === procedureTestAccounts.senior && req.user?.id !== procedureTestAccounts.resident)
-  )) {
-    return res.status(403).json({ error: testAssignmentMessage });
+  if (isRestrictedTestReviewer(reviewer.id, req.user?.id)) {
+    return res.status(403).json({ error: isProcedure ? testAssignmentMessage : testPresentationAssignmentMessage });
   }
   if(role === 'RESIDENT') {
    if(!isProcedure) return res.status(400).json({error:'Presentations require a supervisor'});

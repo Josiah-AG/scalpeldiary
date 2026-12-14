@@ -1,5 +1,5 @@
 import { transactional } from '../database/transaction';
-import { ownedYear } from '../security/policy';
+import { isRestrictedTestReviewer, ownedYear, testPresentationAssignmentMessage } from '../security/policy';
 import { Router } from 'express';
 import { query } from '../database/db';
 import { authenticate, AuthRequest } from '../middleware/auth';
@@ -39,6 +39,10 @@ router.post('/', authenticate, transactional(async (req: AuthRequest, res) => {
     // Validate required fields
     if (!title || !type || !presenter_id || !moderator_id) {
       return res.status(400).json({ error: 'Missing required fields' });
+    }
+
+    if (isRestrictedTestReviewer(moderator_id, presenter_id)) {
+      return res.status(403).json({ error: testPresentationAssignmentMessage });
     }
 
     let result;
@@ -252,6 +256,13 @@ router.post('/:id/mark-presented', authenticate, ownedYear, transactional(async 
       return res.json({success:true, presentation:existing.rows[0]});
     }
 
+    if (assignment.status !== 'assigned') {
+      return res.status(409).json({ error: 'This presentation assignment is no longer active' });
+    }
+    if (isRestrictedTestReviewer(assignment.moderator_id, assignment.presenter_id)) {
+      return res.status(403).json({ error: testPresentationAssignmentMessage });
+    }
+
     // Create presentation entry
     const presentationResult = await query(
       `INSERT INTO presentations (
@@ -315,6 +326,10 @@ router.put('/:id', authenticate, transactional(async (req: AuthRequest, res) => 
 
     const { id } = req.params;
     const { title, type, presenter_id, moderator_id, scheduled_date, description } = req.body;
+
+    if (isRestrictedTestReviewer(moderator_id, presenter_id)) {
+      return res.status(403).json({ error: testPresentationAssignmentMessage });
+    }
 
     const result = await query(
       `UPDATE presentation_assignments

@@ -343,3 +343,55 @@ test('only Test Resident can assign procedures to Test Senior', async () => {
   assert.equal(created.status, 201);
   assert.equal(created.data[0].supervisor_id, procedureTestAccounts.senior);
 });
+
+test('presentation test supervisor and moderator are restricted to Test Resident', async () => {
+  const { procedureTestAccounts } = require('../dist/security/policy');
+  const error = {
+    status: 403,
+    data: { error: 'This account is for testing only. Please select the correct supervisor or moderator.' }
+  };
+  const body = {
+    yearId: years.resident, title: 'Synthetic presentation policy', date: '2026-10-07',
+    venue: 'Y12HMC', presentationType: 'SEMINAR'
+  };
+  const scheduled = { title: body.title, type: body.presentationType, presenter_id: ids.resident };
+  for (const reviewer of Object.values(procedureTestAccounts)) {
+    assert.deepEqual(await request('POST', '/presentations', { ...body, supervisorId: reviewer.toUpperCase() }), error);
+    assert.deepEqual(await request('PUT', '/presentations/' + pending, { ...body, supervisorId: reviewer }), error);
+    assert.deepEqual(await request('POST', '/presentation-assignments', {
+      ...scheduled, moderator_id: '{' + reviewer.replaceAll('-', '').toUpperCase() + '}'
+    }), error);
+    assert.deepEqual(await request('PUT', '/presentation-assignments/' + assignment, {
+      ...scheduled, moderator_id: reviewer
+    }), error);
+  }
+
+  const { rows: [testYear] } = await db.query(
+    'SELECT id FROM resident_years WHERE resident_id = $1 ORDER BY year DESC LIMIT 1', [procedureTestAccounts.resident]
+  );
+  const direct = await request('POST', '/presentations', {
+    ...body, yearId: testYear.id, supervisorId: procedureTestAccounts.senior
+  }, 'testResident');
+  assert.equal(direct.status, 201);
+
+  const allowed = await request('POST', '/presentation-assignments', {
+    ...scheduled, presenter_id: procedureTestAccounts.resident, moderator_id: procedureTestAccounts.senior
+  });
+  assert.equal(allowed.status, 201);
+  const allowedPresented = await request('POST', '/presentation-assignments/' + allowed.data.id + '/mark-presented', {
+    yearId: testYear.id, presented_date: body.date
+  }, 'testResident');
+  assert.equal(allowedPresented.status, 200);
+  assert.equal(allowedPresented.data.presentation.supervisor_id, procedureTestAccounts.senior);
+
+  const { rows: [legacy] } = await db.query(
+    `INSERT INTO presentation_assignments(title, presentation_type, presenter_id, moderator_id, created_by, status)
+     VALUES($1, $2, $3, $4, $5, 'assigned') RETURNING id`,
+    [scheduled.title, scheduled.type, ids.resident, procedureTestAccounts.senior, ids.supervisor]
+  );
+  const completionUrl = '/presentation-assignments/' + legacy.id + '/mark-presented';
+  const completion = { yearId: years.resident, presented_date: body.date };
+  assert.deepEqual(await request('POST', completionUrl, completion), error);
+  await db.query("UPDATE presentation_assignments SET status = 'cancelled' WHERE id = $1", [legacy.id]);
+  assert.equal((await request('POST', completionUrl, completion)).status, 409);
+});
